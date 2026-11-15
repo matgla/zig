@@ -1125,7 +1125,10 @@ const LinuxThreadImpl = struct {
 
     fn getCurrentId() Id {
         return tls_thread_id orelse {
-            const tid: u32 = @bitCast(linux.gettid());
+            // YasOS has no gettid and its SVC protocol is not Linux's: the raw
+            // stub would hand the kernel a stale r0 as the call number.  A
+            // YasOS process is one thread, so its pid is the thread id.
+            const tid: u32 = if (std.is_yasos) @bitCast(std.c.getpid()) else @bitCast(linux.gettid());
             tls_thread_id = tid;
             return tid;
         };

@@ -570,6 +570,10 @@ pub const TotalSystemMemoryError = error{
 pub fn totalSystemMemory() TotalSystemMemoryError!u64 {
     switch (native_os) {
         .linux => {
+            // YasOS: the raw sysinfo stub below is not a YasOS call (its SVC
+            // protocol takes the number in r0), and its libc sysinfo is a stub
+            // that reports totalram = 1.  Callers already handle not knowing.
+            if (std.is_yasos) return error.UnknownTotalSystemMemory;
             var info: std.os.linux.Sysinfo = undefined;
             const result: usize = std.os.linux.sysinfo(&info);
             if (std.os.linux.errno(result) != .SUCCESS) {
