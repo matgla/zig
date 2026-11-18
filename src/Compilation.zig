@@ -5086,6 +5086,14 @@ pub fn translateC(
         const resource_path = try comp.dirs.zig_lib.join(arena, &.{ "compiler", "aro", "include" });
         try argv.appendSlice(&.{ "-isystem", resource_path });
         try comp.addCommonCCArgs(arena, &argv, ext, out_dep_path, owner_mod, .aro);
+        // `-ftcc`: libc's headers are the ones tcc compiles with.
+        if (comp.tcc != null and target.os.tag != .freestanding) {
+            const dirs = Tcc.includeDirs(comp, arena) catch |err| {
+                log.err("-ftcc: unable to read tcc's include directories (set ZIG_TCC): {t}", .{err});
+                return err;
+            };
+            for (dirs) |dir| try argv.appendSlice(&.{ "-isystem", dir });
+        }
         try argv.appendSlice(&[_][]const u8{ "-target", try target.zigTriple(arena) });
 
         const mcpu = mcpu: {

@@ -2040,7 +2040,8 @@ fn buildOutputType(
                         linker_module_definition_file = arg;
                     },
                     .assembly, .assembly_with_cpp, .c, .cpp, .h, .hpp, .hm, .hmm, .ll, .bc, .m, .mm => {
-                        dev.check(.c_compiler);
+                        // translate-c reads its C file without compiling it.
+                        if (arg_mode != .translate_c) dev.check(.c_compiler);
                         try create_module.c_source_files.append(arena, .{
                             // Populated after module creation.
                             .owner = undefined,
@@ -3672,7 +3673,7 @@ fn buildOutputType(
     try setThreadLimit(arena, thread_limit);
 
     for (create_module.c_source_files.items) |*src| {
-        dev.check(.c_compiler);
+        if (arg_mode != .translate_c) dev.check(.c_compiler);
         if (!mem.eql(u8, src.src_path, "-")) continue;
 
         const ext = src.ext orelse
@@ -5195,9 +5196,16 @@ fn jitCmdInner(
         fatal("unable to find self exe path: {t}", .{err});
 
     // A device compiler ships the maker built ahead (`-Dprebuilt-maker`):
-    // compiling it is 44 MB of C.
+    // compiling it is 44 MB of C.  translate-c likewise (`-Dprebuilt-translate-c`):
+    // with Aro it is 6 MB of Zig, 41 MB of C.
     const prebuilt: []const u8 = if (@hasDecl(build_options, "prebuilt_maker") and
-        mem.eql(u8, options.root_src_path, "Maker.zig")) build_options.prebuilt_maker else "";
+        mem.eql(u8, options.root_src_path, "Maker.zig"))
+        build_options.prebuilt_maker
+    else if (@hasDecl(build_options, "prebuilt_translate_c") and
+        mem.eql(u8, options.root_src_path, "translate-c/main.zig"))
+        build_options.prebuilt_translate_c
+    else
+        "";
 
     const optimize_mode: std.lang.Optimize = if (EnvVar.ZIG_DEBUG_CMD.isSet(environ_map))
         .debug
@@ -5365,6 +5373,22 @@ fn jitCmdInner(
         fatal("the following command failed to execve with {t}:\n{s}", .{ err, cmd });
     }
 
+    // On YasOS a captured stdout goes to a file, not a pipe: reading a pipe the
+    // compiler is not in waitpid, and only a process waiting there can be
+    // swapped out to make room for the child (translate-c takes ~5 MB).
+    const capture_path: ?[]const u8 = if (options.capture != null and Tcc.yasos_host)
+        try arena.print("tmp{s}{x}-{s}.stdout", .{ fs.path.sep_str, randInt(io, u64), options.cmd_name })
+    else
+        null;
+    const capture_file: ?Io.File = if (capture_path) |path| f: {
+        try dirs.global_cache.handle.createDirPath(io, "tmp");
+        break :f try dirs.global_cache.handle.createFile(io, path, .{ .read = true });
+    } else null;
+    defer if (capture_path) |path| {
+        capture_file.?.close(io);
+        dirs.global_cache.handle.deleteFile(io, path) catch {};
+    };
+
     const term = t: {
         _ = try io.lockStderr(&.{}, .no_color);
         defer io.unlockStderr();
@@ -5372,17 +5396,25 @@ fn jitCmdInner(
         var child = std.process.spawn(io, .{
             .argv = child_argv.items,
             .stdin = .inherit,
-            .stdout = if (options.capture == null) .inherit else .pipe,
+            .stdout = if (options.capture == null)
+                .inherit
+            else if (capture_file) |f|
+                .{ .file = f }
+            else
+                .pipe,
             .stderr = .inherit,
         }) catch |err| fatal("failed to spawn {s}: {t}", .{ child_argv.items[0], err });
         defer child.kill(io);
 
-        if (options.capture) |ptr| {
+        if (options.capture) |ptr| if (capture_file == null) {
             var stdout_reader = child.stdout.?.readerStreaming(io, &.{});
             ptr.* = try stdout_reader.interface.allocRemaining(arena, .limited(std.math.maxInt(u32)));
-        }
+        };
 
         break :t try child.wait(io);
+    };
+    if (options.capture) |ptr| if (capture_path) |path| {
+        ptr.* = try dirs.global_cache.handle.readFileAlloc(io, path, arena, .limited(std.math.maxInt(u32)));
     };
     if (term.success()) {
         if (options.capture != null) return;

@@ -9,7 +9,13 @@
  * The headers zig.h pulls in are included FIRST, while __GNUC__ is still
  * defined, so they keep their GNU spellings (__builtin_va_list and friends).
  * A freestanding compile (-nostdinc, ZIG_TCC_FREESTANDING) sees the headers in
- * lib/tcc/include only; a hosted one gets libc's string.h and math.h too. */
+ * lib/tcc/include only; a hosted one gets libc's math.h too, and of string.h
+ * only what zig.h and the C backend call.  Not string.h itself: its char *
+ * prototypes (strcpy, strlen...) clash with the C backend's own declarations
+ * of the same functions, uint8_t * where a translate-c'd header made them
+ * [*c]u8 ("incompatible types for redefinition of 'strcpy'").  The mem*
+ * functions take void * on both sides.  math.h is fine: the C backend
+ * mangles its names (reserved_idents). */
 #include <stdarg.h>
 #include <stddef.h>
 #include <limits.h>
@@ -17,7 +23,10 @@
 #include <stdint.h>
 #include <float.h>
 #ifndef ZIG_TCC_FREESTANDING
-#include <string.h>
+void *memcpy(void *, const void *, size_t);
+void *memmove(void *, const void *, size_t);
+void *memset(void *, int, size_t);
+int memcmp(const void *, const void *, size_t);
 #include <math.h>
 #endif
 

@@ -109,6 +109,39 @@ fn defaults(arena: Allocator, io: std.Io, dirs: *const std.zig.Directories, root
     default_ip_hints = try cache.joinZ(arena, &.{sub});
 }
 
+/// The system include directories tcc compiles with (`tcc -print-search-dirs`),
+/// for translate-c: under `-ftcc` libc and its headers are tcc's, and Zig's own
+/// libc detection is skipped (see `Compilation.create`).
+pub fn includeDirs(comp: *Compilation, arena: Allocator) ![]const []const u8 {
+    const io = comp.io;
+    var child = try std.process.spawn(io, .{
+        .argv = &.{ tccExe(comp), "-print-search-dirs" },
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
+    defer child.kill(io);
+    var reader = child.stdout.?.readerStreaming(io, &.{});
+    const out = try reader.interface.allocRemaining(arena, .limited(64 * 1024));
+    const term = try child.wait(io);
+    if (!term.success()) return error.TccFailed;
+
+    // "include:" then one indented directory per line, up to the next section.
+    var dirs: std.ArrayList([]const u8) = .empty;
+    var in_include = false;
+    var lines = std.mem.splitScalar(u8, out, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (line.len == 0) continue;
+        if (line[0] != ' ' and line[0] != '\t') {
+            in_include = std.mem.eql(u8, line, "include:");
+            continue;
+        }
+        if (in_include) try dirs.append(arena, std.mem.trim(u8, line, " \t"));
+    }
+    return dirs.items;
+}
+
 /// `ZIG_TCC`, else `-Dtcc-exe`.
 fn tccExe(comp: *Compilation) []const u8 {
     return comp.environ_map.get("ZIG_TCC") orelse default_tcc;

@@ -193,6 +193,9 @@ pub const Env = enum {
                 // compilers (--listen=-).
                 .jit_command,
                 .stdio_listen,
+                // C headers: `zig translate-c` (b.addTranslateC), a prebuilt
+                // translate-c (-Dprebuilt-translate-c) doing the work.
+                .translate_c_command,
                 => true,
                 else => Env.sema.supports(feature),
             },
