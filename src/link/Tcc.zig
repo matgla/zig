@@ -207,6 +207,9 @@ pub fn build(
     // The C backend's output is warning-heavy by nature (unused labels and
     // variables, casts); its correctness is Zig's business.
     try o.add("-w");
+    // YasOS tcc is safe by default (its yasc dialect, -Wlifetime, unsafe C as
+    // errors); generated C is regular C.
+    try o.add("-ccompat");
     try o.add("-ffunction-sections");
     try o.add("-fdata-sections");
     try o.addFmt("-I{s}", .{zig_lib.path orelse "."});
